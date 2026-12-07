@@ -30,7 +30,7 @@ services:
       - frontend-net
     restart: unless-stopped
     healthcheck:
-      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:${PORT:-3000}/health || exit 1" ]
+      test: [ "CMD-SHELL", "wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT:-3000}/health || exit 1" ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -81,6 +81,72 @@ networks:
 volumes:
   postgres_data:
 ```
+
+---
+
+## 1.5 Whole-File Summary: The "Core 4" Building Blocks of `docker-compose.yml`
+
+Think of `docker-compose.yml` as the blueprint for a small office building. While the specific containers inside `services:` change from project to project, the **Core 4 Top-Level Sections** follow a universal pattern:
+
+1. **`name: opsticket` — The Building's Nameplate (Universal):**
+   * Gives the entire stack a fixed prefix (`opsticket`) for images (`opsticket-backend`), containers, networks (`opsticket_backend-net`), and volumes (`opsticket_postgres_data`).
+   * **Why we have it:** Without `name:`, Docker guesses the prefix from your folder name—if someone renames the folder, Docker loses track of your existing containers and database volume! *(Also replaces the deprecated `version: '3.8'` line).*
+2. **`services:` — The Workers / Containers (Project-Specific):**
+   * Each item under `services:` is one running container (`database`, `backend`, `frontend`).
+   * **Why we have it:** Defines *what* containers the project needs and how each one runs (`build:` vs `image:`, `environment:`, `ports:`, `depends_on:`, `healthcheck:`).
+3. **`networks:` — The Private Internal Wi-Fi / Cables (Universal for Multi-Container Apps):**
+   * Without a custom `networks:` block, Docker puts all containers in one shared room (`default`) where any container can talk to any other container.
+   * **Why we have it:** Splitting into `frontend-net` and `backend-net` lets `frontend` talk to `backend` and `backend` talk to `database`, while completely blocking `frontend` from ever reaching `database` directly.
+4. **`volumes:` — The External Hard Drive (Used Whenever You Need Persistent Data):**
+   * By default, containers have amnesia—running `docker compose down` wipes everything saved inside a container's disk.
+   * **Why we have it:** Declaring `postgres_data:` creates a permanent storage folder on the host machine so database records (users and tickets) survive container restarts, deletions, and upgrades.
+
+### 🎤 The 30-Second Interview Answer ("Walk me through your `docker-compose.yml`")
+> *"My `docker-compose.yml` is structured around the 4 core top-level sections: `name`, `services`, `networks`, and `volumes`. `name` locks the project prefix, `services` defines our 3 project tiers (`frontend`, `backend`, `database`) with healthchecks and startup ordering (`service_healthy`), `networks` isolates traffic into `frontend-net` and `backend-net` so the frontend can never talk directly to the database, and `volumes` provides persistent storage (`postgres_data`) so PostgreSQL data survives container restarts."*
+
+---
+
+## 1.6 The "Mini-AWS on Your Laptop" Mental Map (`docker-compose.yml` $\leftrightarrow$ AWS Cloud)
+
+In a cloud-native project, `docker-compose.yml` is your **free local simulator** on your laptop. Once you deploy to AWS with Terraform, every piece of `docker-compose.yml` maps 1-to-1 to a real AWS cloud service—while your **`Dockerfile`s** stay the exact same in both places!
+
+| The Problem You Are Solving | 💻 On Your Laptop (`docker-compose.yml`) | ☁️ In the Cloud (`terraform/` + AWS) |
+| :--- | :--- | :--- |
+| **Isolating Public vs. Private Traffic** | `networks:` (`frontend-net` vs. `backend-net`) | **AWS VPC** (Public Subnets vs. Private Subnets + **Security Groups**) |
+| **Keeping Database Data Safe & Backed Up** | `database:` service + `volumes: postgres_data` | **Amazon RDS** (Managed PostgreSQL with persistent storage & automated backups) |
+| **Self-Healing If the App Crashes at 3 AM** | `restart: unless-stopped` + `healthcheck:` | **AWS ECS Service / Auto Scaling + ALB Health Checks** (replaces unhealthy tasks automatically) |
+| **Single Front Door for Users** | `frontend:` exposing port `80` (Nginx `/api/` proxy) | **Application Load Balancer (ALB)** on port `80`/`443` |
+| **Injecting Passwords Safely** | `.env` file (`${DB_PASSWORD}`) | **AWS Secrets Manager / SSM Parameter Store** |
+| **The Actual App Code Inside the Box** | Built from **`backend/Dockerfile`** & **`frontend/Dockerfile`** | **Exact same `Dockerfile`s!** (Built in GitHub Actions & pushed to **AWS ECR**) |
+
+---
+
+## 1.7 Individual Service-by-Service Breakdown (And What Breaks at 3 AM If Removed)
+
+### Tier 1: `database` Service (PostgreSQL 16)
+* **`image: postgres:16-alpine`:** Uses the official pre-built PostgreSQL image from Docker Hub (no custom `Dockerfile` needed).
+* **Why NO `ports:` block on `database`:** `ports:` only opens a door to the outside host machine. Because `backend` talks to `database:5432` privately over `backend-net`, leaving `ports:` off hides the database completely from the outside world. *(Only add `ports: - "127.0.0.1:5432:5432"` temporarily if connecting a desktop GUI tool like pgAdmin/DBeaver).*
+* **`volumes: - postgres_data:/var/lib/postgresql/data` ("Upgrading Without Wiping Data"):** Separates the disposable container from customer data so recreating or upgrading the container never deletes your users and tickets.
+* **`networks: - backend-net` ("Containing a Break-In"):** Plugs the database *only* into `backend-net`, building a brick wall between `frontend` and `database`.
+* **`restart: unless-stopped` ("The 3:00 AM Sleep Saver"):** Docker defaults to `restart: "no"`. Setting `unless-stopped` gives automatic self-healing if the database crashes or the host reboots overnight.
+* **`healthcheck:` (`pg_isready`) ("Turned On vs. Actually Ready"):** PostgreSQL takes ~4 seconds after starting before it can accept SQL queries. This healthcheck acts as a red traffic light that keeps `backend` waiting until Postgres is 100% ready for connections.
+* **`security_opt: - no-new-privileges:true` ("Blocking Admin Takeover"):** Prevents any process inside the container from using `sudo` or `setuid` to escalate to `root`.
+
+### Tier 2: `backend` Service (Node.js / Express API)
+* **`build: context: ./backend`:** Tells Docker Compose to build the image locally using `./backend/Dockerfile`.
+* **`depends_on: database: condition: service_healthy`:** Waits for `database`'s `pg_isready` healthcheck to turn green (`healthy`) before starting `backend`—preventing `npm run migrate` from crashing with `Connection Refused`.
+* **`environment:` (`DB_HOST: database`, etc.):** Passes runtime config and secrets from `.env`. Setting `DB_HOST: database` uses Docker's built-in internal DNS to resolve the `database` service name to its container IP automatically!
+* **`networks: [backend-net, frontend-net]` ("The Bridge Between Both Worlds"):** `backend` is the **only** container plugged into **both** networks so it can receive `/api/` requests from `frontend` (`frontend-net`) and query `database` (`backend-net`).
+* **Why NO `ports:` block on `backend`:** Because `frontend` (Nginx) forwards `/api/*` requests to `http://backend:3000` over `frontend-net`, `backend` does not need port `3000` exposed to the outside world.
+* **`healthcheck:` (`wget --spider http://127.0.0.1:3000/health`):** Verifies every 10s that Express is running *and* connected to PostgreSQL (`SELECT 1`) before allowing `frontend` to start. *(Uses `127.0.0.1` instead of `localhost` so Alpine `wget` uses IPv4 instead of IPv6 `[::1]`).*
+
+### Tier 3: `frontend` Service (React SPA + Unprivileged Nginx)
+* **`build: context: ./frontend`:** Builds the multi-stage image using `./frontend/Dockerfile`.
+* **`depends_on: backend: condition: service_healthy`:** Waits until `backend` has finished running database migrations and `/health` returns `200 OK` before opening the website.
+* **`ports: - '127.0.0.1:${FRONTEND_PORT:-80}:8080'` ("The Single Front Door"):**
+  * Maps port `80` on your laptop to unprivileged port `8080` inside the Nginx container.
+  * Prefixing with `127.0.0.1:` ensures only your own laptop browser can access it (preventing exposure on public Wi-Fi).
+* **`networks: - frontend-net`:** Plugs `frontend` *only* into `frontend-net` so it can talk to `backend`, but can never see or reach `database`.
 
 ---
 

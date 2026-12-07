@@ -1,3 +1,7 @@
 # Ignore node-tar CVE inside the global npm CLI tool (/usr/local/lib/node_modules/npm)
 # Not imported or used by the running Express server (src/server.js)
 CVE-2026-59873
+
+# Ignore cross-spawn@7.0.6 CVE inside global npm CLI (dev-only in package-lock.json, omitted by --omit=dev)
+# Also Windows-only (batch file command injection); container runs Alpine Linux
+CVE-2026-137199

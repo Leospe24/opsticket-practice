@@ -59,9 +59,34 @@ COPY --chown=101:101 nginx.conf /etc/nginx/conf.d/default.conf
 USER 101:101
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:8080/"]
+    CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/"]
 CMD ["nginx", "-g", "daemon off;"]
 ```
+
+> **💡 Why `127.0.0.1` Instead of `localhost` in `HEALTHCHECK`?**
+> We changed `http://localhost:8080/` to `http://127.0.0.1:8080/` because in Alpine Linux, BusyBox `wget` resolves `localhost` to IPv6 (`[::1]`), whereas `nginx.conf` (`listen 8080;`) listens on IPv4 (`127.0.0.1`). Using `127.0.0.1` prevents `Connection refused` healthcheck failures!
+
+---
+
+## 2.5 Whole-File Summary (How to Understand & Explain It in Plain English)
+
+Think of the entire `frontend/Dockerfile` as a **2-Stage Factory (4 Simple Steps)**:
+
+1. **Stage 1 — The Build Kitchen (`FROM node:22-alpine AS builder`):**
+   Install all React/Vite build tools (`npm ci`) and compile the raw `.jsx` code into plain browser files (`.html`, `.css`, `.js`) inside `/app/dist`.
+2. **Stage 2 — The Tiny Web Server (`FROM nginxinc/nginx-unprivileged:1.27-alpine`):**
+   Start a brand-new, tiny Nginx web server container and throw Stage 1 (along with Node.js and `node_modules`) completely in the trash!
+3. **Patch OS & Copy Only the Finished Files (`apk upgrade` + `COPY --from=builder`):**
+   Briefly switch to root (`USER 0:0`) to patch Alpine OS packages, copy *only* the finished `/app/dist` folder and our `nginx.conf` (with ownership `101:101`), and switch back to non-root user `USER 101:101`.
+4. **Healthcheck & Serve (`HEALTHCHECK` + `CMD ["nginx", "-g", "daemon off;"]`):**
+   Listen on unprivileged port `8080`, check `/` every 30s, and serve the website!
+
+### Why Is `tini` NOT Needed Here Like It Was in `backend/Dockerfile`?
+* **Stage 1 (`node:22-alpine`)** only runs during `docker build` and is discarded—it never runs in production.
+* **Stage 2 (`nginx`)** runs **Nginx**, not Node.js! Unlike Node.js, **Nginx is a true Linux C system daemon** that already has a built-in Master Process designed to run as **PID 1**, manage worker processes, and handle `docker stop` shutdown signals natively without needing `tini`.
+
+### 🎤 The 30-Second Interview Answer ("Walk me through your Frontend Dockerfile")
+> *"For the frontend, I used a multi-stage Dockerfile so we don't ship Node.js or `node_modules` to production. In Stage 1 (`node:22-alpine`), I cached `npm ci` and ran `npm run build` to compile our React/Vite app into static files in `/app/dist`. In Stage 2, I used `nginxinc/nginx-unprivileged:1.27-alpine` running on non-root port `8080` as UID `101:101`, patched the Alpine OS packages with `apk upgrade`, copied over just the `/app/dist` bundle and custom `nginx.conf` for React Router and `/api/` reverse proxying, and added a `HEALTHCHECK`. That shrank the final image to ~26 MB compressed with zero npm packages and zero vulnerabilities."*
 
 ---
 

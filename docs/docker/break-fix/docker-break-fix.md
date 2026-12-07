@@ -83,6 +83,45 @@ This document records the hands-on troubleshooting experiments, best practices, 
 
 ---
 
+### Experiment 6: Using `npm ci --omit=dev` in `frontend/Dockerfile` Stage 1 (`sh: vite: not found`)
+* **Anti-pattern:** Copying `RUN npm ci --omit=dev` (or `ENV NODE_ENV=production`) from the backend Dockerfile into `frontend/Dockerfile` Stage 1 (`builder`).
+* **Symptom / Build Error:**
+  ```text
+  > vite build
+  sh: vite: not found
+  ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 127
+  ```
+* **Root Cause:**
+  In a React/Vite project (`frontend/package.json`), the build compiler tools (`vite` and `@vitejs/plugin-react`) are listed under **`devDependencies`**. Passing `--omit=dev` skips installing `vite`, so `npm run build` fails!
+* **Fix:**
+  Run full `npm ci` (without `--omit=dev`) in Stage 1. Because Stage 1 is a temporary builder stage that gets discarded, installing `devDependencies` in Stage 1 adds **0 bytes** to the final Stage 2 Nginx image:
+  ```dockerfile
+  RUN --mount=type=cache,target=/root/.npm \
+      npm ci
+  ```
+
+---
+
+### Experiment 7: Omitting `USER 0:0` Before `apk upgrade` in `nginx-unprivileged` Stage 2 (`Permission denied`)
+* **Anti-pattern:** Running `RUN apk upgrade --no-cache` directly after `FROM nginxinc/nginx-unprivileged:1.27-alpine` without switching to root first.
+* **Symptom / Build Error:**
+  ```text
+  ERROR: Unable to lock database: Permission denied
+  ERROR: Failed to open apk database: Permission denied
+  ```
+* **Root Cause:**
+  Unlike `node:22-alpine` (which starts as `root` UID `0`), `nginxinc/nginx-unprivileged:1.27-alpine` **starts as the non-root `nginx` user (`UID 101`) by default**. In Linux, only `root` (`UID 0`) is permitted to modify system packages in `/lib/apk/db`.
+* **Fix:**
+  Temporarily switch to numeric root (`USER 0:0` to satisfy Hadolint `DL3066`), run `apk upgrade --no-cache`, and switch back to `USER 101:101` before starting Nginx:
+  ```dockerfile
+  USER 0:0
+  RUN apk upgrade --no-cache
+  ...
+  USER 101:101
+  ```
+
+---
+
 ## 3. Controlling Trivy Terminal Output
 
 To prevent Trivy from flooding the terminal with hundreds of lines, use these targeted flags:

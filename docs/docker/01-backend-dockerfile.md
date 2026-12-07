@@ -33,10 +33,25 @@ USER 1000:1000
 # 5. Runtime Execution & Healthcheck
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+    CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/health"]
 ENTRYPOINT ["/sbin/tini", "--"]
 CMD ["sh", "-c", "npm run migrate && exec node src/server.js"]
 ```
+
+---
+
+## 1.5 Whole-File Summary (How to Understand & Explain It in Plain English)
+
+Instead of memorizing 12 separate lines, think of the entire `backend/Dockerfile` as **5 Simple Steps** from top to bottom:
+
+1. **Small, Patched Base (`FROM` + `apk`):** Start with lightweight `node:22-alpine`, update the Linux OS packages for security, and install `tini` for clean shutdowns.
+2. **Production Workspace (`ENV` + `WORKDIR`):** Turn on `NODE_ENV=production` for speed/security and create the `/app` folder.
+3. **Cache Dependencies First (`COPY package*.json` + `npm ci --omit=dev`):** Install production libraries *before* copying code so Docker caches them and rebuilds in 1 second when code changes.
+4. **Lock Down Permissions (`COPY --chown=1000:1000` + `USER 1000`):** Copy the app code and switch away from `root` to non-root user `1000` for security.
+5. **Monitor & Start (`HEALTHCHECK` + `ENTRYPOINT` + `CMD`):** Check `/health` every 30s, run database migrations (`npm run migrate`), and launch the server under `tini`.
+
+### 🎤 The 30-Second Interview Answer ("Walk me through your Backend Dockerfile")
+> *"For the backend Dockerfile, I started with `node:22-alpine` to keep the image small and ran `apk upgrade` so Trivy wouldn't flag OS vulnerabilities. Then I set `NODE_ENV=production` and copied `package*.json` before the source code to leverage Docker layer caching with `npm ci --omit=dev`, skipping dev dependencies. For security, I dropped root privileges by switching to non-root UID `1000`, added a `HEALTHCHECK` against our `/health` endpoint, and used `tini` to run database migrations before starting the Node server with graceful shutdown support."*
 
 ---
 
@@ -52,17 +67,30 @@ CMD ["sh", "-c", "npm run migrate && exec node src/server.js"]
 
 ### `RUN apk upgrade --no-cache && apk add --no-cache tini`
 
-- **What it does:** Uses Alpine's package manager (`apk`) to first upgrade all core OS libraries (`libcrypto3`, `libssl3`, `zlib`) to their latest security patches (`apk upgrade --no-cache`), and then installs `tini` (a tiny init system for containers). `--no-cache` tells Alpine not to leave downloaded package index files inside the image layer.
-- **Why we use it:** Inside a Linux container, the first process started gets **PID 1** (Process ID 1), which has special OS responsibilities: forwarding stop signals (`SIGTERM`) and cleaning up "zombie" child processes. Node.js was **not** designed to run as PID 1.
-- **What breaks if removed:** Without `apk upgrade`, Trivy flags 50+ OS vulnerabilities in OpenSSL. Without `tini`, when Docker or AWS ECS tries to stop the container (`docker stop`), Node might ignore `SIGTERM`, causing Docker to hang for 10 seconds before forcefully killing (`SIGKILL`) the app instead of running our graceful database shutdown in `src/server.js`.
+- **Plain-English Summary:**
+  1. **`apk upgrade --no-cache` ("Update the OS for Security"):** Like running "Software Update" on your phone—updates Alpine Linux's built-in system packages so security scanners (Trivy) don't find vulnerabilities.
+  2. **`apk add --no-cache tini` ("Install a Clean Shutdown Manager"):** Without `tini`, when you run `docker stop`, Node.js ignores Docker's polite request to stop—so Docker waits 10 seconds and yanks the power cord out of the wall, cutting off users or database saves mid-flight. `tini` sits in front of Node.js like a receptionist: when Docker says *"Stop"*, `tini` tells Node.js to finish its current request, close the database cleanly, and shut down in under 1 second.
+  3. **`--no-cache` ("Delete Installer Trash"):** Tells Alpine not to save leftover installer index files inside the container, keeping the image tiny.
+- **1-Sentence Interview Answer:**
+  > *"We run `apk upgrade --no-cache` to patch OS security vulnerabilities, and we install `tini` so the Node.js container shuts down gracefully when stopped instead of hanging or cutting off active database connections."*
+- **Technical Deep-Dive:**
+  - **What it does:** Uses Alpine's package manager (`apk`) to upgrade all core OS libraries (`libcrypto3`, `libssl3`, `zlib`) to their latest security patches, and installs `tini` (a tiny init system for containers).
+  - **Why we use it:** Inside a Linux container, the first process started gets **PID 1** (Process ID 1), which has special OS responsibilities: forwarding stop signals (`SIGTERM`) and cleaning up "zombie" child processes. Node.js was **not** designed to run as PID 1.
+  - **What breaks if removed:** Without `apk upgrade`, Trivy flags 50+ OS vulnerabilities in OpenSSL. Without `tini`, when Docker or AWS ECS tries to stop the container (`docker stop`), Node might ignore `SIGTERM`, causing Docker to hang for 10 seconds before forcefully killing (`SIGKILL`) the app instead of running our graceful database shutdown in `src/server.js`.
 
 ---
 
 ### `ENV NODE_ENV=production`
 
-- **What it does:** Sets the `NODE_ENV` environment variable to `production` inside the container.
-- **Why we use it:** Frameworks like Express and database tools like Knex (`knexfile.js`) check `process.env.NODE_ENV`. In production mode, Express disables verbose stack traces (security) and caches view templates, while `knexfile.js` activates strict env var checks and SSL support.
-- **What breaks if removed:** The app defaults to `development` mode, leaking internal error details and skipping production database checks in `knexfile.js`.
+- **Plain-English Summary:**
+  - Node.js apps use 3 standard modes: `development` (coding on a laptop), `test` (running automated tests in CI), and `production` (running live in Docker/Cloud).
+  - Flipping `NODE_ENV=production` is like switching a car from "Garage Mode" to "Highway Mode"—it tells **Express** to run faster and hide sensitive error details from hackers, and tells our **database config (`knexfile.js`)** to enforce strict production checks.
+- **1-Sentence Interview Answer:**
+  > *"Setting `ENV NODE_ENV=production` tells Node.js, Express, and our database configuration to run in production mode—enabling performance caching, hiding internal error stack traces from users, and enforcing strict environment variable checks."*
+- **Technical Deep-Dive:**
+  - **What it does:** Sets the `NODE_ENV` environment variable to `production` inside the container.
+  - **Why we use it:** Frameworks like Express and database tools like Knex (`knexfile.js`) check `process.env.NODE_ENV`. In production mode, Express disables verbose stack traces (security) and caches view templates, while `knexfile.js` activates strict env var checks and SSL support.
+  - **What breaks if removed:** The app defaults to `development` mode, leaking internal error details and skipping production database checks in `knexfile.js`.
 
 ---
 
@@ -83,25 +111,33 @@ CMD ["sh", "-c", "npm run migrate && exec node src/server.js"]
 
 ### `RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev`
 
-- **What it does:**
-  1. `npm ci` ("Clean Install") installs exact dependency versions locked in `package-lock.json` (fails if `package.json` and `package-lock.json` are out of sync).
-  2. `--omit=dev` skips `devDependencies` (`jest`, `nodemon`, `supertest`), which are only needed for testing/local dev.
-  3. `--mount=type=cache,target=/root/.npm` tells Docker BuildKit to mount a temporary cache folder for npm downloads during the build **without saving `/root/.npm` into the final image**.
-- **Why is `node_modules` installed as `root` here?** Because `USER node` hasn't been called yet, `/app/node_modules` is owned by `root:root`. The `node` user can **read and execute** those packages, but **cannot modify** them at runtime—protecting against malicious code injection if the app is ever compromised.
+- **Plain-English Summary:**
+  1. **`npm ci` ("Strict Recipe Install"):** Unlike `npm install` (which can silently upgrade package versions), `npm ci` installs the **exact** versions locked in `package-lock.json` so production matches your laptop 100%.
+  2. **`--omit=dev` ("Skip Testing Tools"):** Skips developer/testing packages (`jest`, `nodemon`), making the final container smaller and safer.
+  3. **`--mount=type=cache,target=/root/.npm` ("Temporary Download Cache"):** Plugs in a reusable download folder only during the build so npm doesn't re-download packages from the internet every time—and unplugs it when finished so leftover download files don't bloat your final image!
+  4. **Why it runs before `USER 1000` ("Locked Read-Only Libraries"):** Installing `node_modules` as `root` before switching to `USER 1000` means the running app can **use** the libraries, but a hacker **cannot edit or tamper** with them at runtime.
+- **1-Sentence Interview Answer:**
+  > *"We use `npm ci --omit=dev` with a BuildKit cache mount to install exact locked production dependencies quickly without leaving npm cache files in the final image."*
+- **Technical Deep-Dive:**
+  - **What it does:**
+    1. `npm ci` ("Clean Install") installs exact dependency versions locked in `package-lock.json` (fails if `package.json` and `package-lock.json` are out of sync).
+    2. `--omit=dev` skips `devDependencies` (`jest`, `nodemon`, `supertest`), which are only needed for testing/local dev.
+    3. `--mount=type=cache,target=/root/.npm` tells Docker BuildKit to mount a temporary cache folder for npm downloads during the build **without saving `/root/.npm` into the final image**.
+  - **Why is `node_modules` installed as `root` here?** Because `USER 1000` hasn't been called yet, `/app/node_modules` is owned by `root:root`. The `node` user (`1000`) can **read and execute** those packages, but **cannot modify** them at runtime—protecting against malicious code injection if the app is ever compromised.
 
 ---
 
-### `COPY --chown=node:node . .`
+### `COPY --chown=1000:1000 . .`
 
-- **What it does:** Copies the remaining project files (filtered by `.dockerignore`) into `/app` and sets their ownership to the built-in non-root `node` user and `node` group.
-- **Why we use it:** By default, `COPY` always copies files as `root:root`, even if `USER node` was set earlier. `--chown=node:node` changes ownership in the same layer without needing an extra `RUN chown -R` layer (which would double the size of copied files in Docker layers).
+- **What it does:** Copies the remaining project files (filtered by `.dockerignore`) into `/app` and sets their ownership to the built-in non-root `node` user and `node` group (`UID:GID 1000:1000`).
+- **Why we use it:** By default, `COPY` always copies files as `root:root`, even if `USER 1000` was set earlier. `--chown=1000:1000` changes ownership in the same layer without needing an extra `RUN chown -R` layer (which would double the size of copied files in Docker layers).
 
 ---
 
-### `USER node`
+### `USER 1000`
 
-- **What it does:** Switches the active user from `root` (UID 0) to the unprivileged `node` user (UID 1000) that comes pre-created in official Node images.
-- **Why we use it (Least Privilege):** If an attacker finds a vulnerability in the Node app while running as `root`, they have root privileges inside the container. Running as `USER node` restricts what the process can touch.
+- **What it does:** Switches the active user from `root` (UID 0) to the unprivileged `node` user (numeric UID `1000`) that comes pre-created in official Node images.
+- **Why we use it (Least Privilege + Hadolint `DL3066`):** If an attacker finds a vulnerability in the Node app while running as `root`, they have root privileges inside the container. Using numeric `1000` instead of the username `node` also satisfies Hadolint (`DL3066`) and Kubernetes `runAsNonRoot` checks without needing to look up `/etc/passwd`.
 
 ---
 
@@ -109,6 +145,18 @@ CMD ["sh", "-c", "npm run migrate && exec node src/server.js"]
 
 - **What it does:** Documents that the container listens on port `3000`.
 - **Note:** `EXPOSE` does **not** actually publish the port to the host machine by itself—it serves as metadata for developers and tools (`docker-compose.yml` or `-p 3000:3000` actually opens the port).
+
+---
+
+### `HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 CMD ["wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:3000/health"]`
+
+- **What it does:** Tells Docker to periodically test `http://127.0.0.1:3000/health` inside the container every 30 seconds (`--interval=30s`), giving the app a 10-second boot grace period (`--start-period=10s`) and up to 5 seconds to respond (`--timeout=5s`). After 3 consecutive failures (`--retries=3`), Docker marks the container as `(unhealthy)`.
+- **Why we changed from `localhost` to `127.0.0.1`:**
+  In Alpine Linux, BusyBox `wget` resolves the word `localhost` to IPv6 (`[::1]`) first and does not fall back to IPv4 if IPv6 refuses the connection. Using the explicit IPv4 loopback address **`127.0.0.1`** ensures the healthcheck always connects over IPv4 reliably.
+- **Why we use `wget --spider` instead of `curl`:**
+  1. `node:22-alpine` comes with `wget` pre-installed out of the box (`curl` is not installed).
+  2. `--spider` tells `wget` to only check for an HTTP `200 OK` response without downloading or saving a `health` file onto the container's disk every 30 seconds.
+- **What breaks if removed:** Docker only checks whether the `node` process is running—even if the API freezes or loses connection to PostgreSQL, `docker ps` would still report `Up` instead of `(unhealthy)`.
 
 ---
 

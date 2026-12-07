@@ -176,3 +176,23 @@ This document records every issue, error, and configuration fix encountered duri
   When a previous PR is merged on GitHub, `main` receives a new merge commit on GitHub. If a new commit is pushed from a local branch that hadn't pulled the latest `main`, the branch is behind `main`. Because **☑ Require branches to be up to date before merging** is enabled in Branch Protection, GitHub requires the PR branch to sync with `main` and re-run CI checks before merging.
 * **Fix:**
   Clicked the **"Update branch"** button directly in the GitHub PR UI (which merges the latest `main` into the PR branch and re-triggers the 4 CI checks).
+
+---
+
+## Issue #10 — Newly Disclosed `CRITICAL` CVE Breaks Previously Passing CI (`CVE-2026-137199` in `cross-spawn@7.0.6`)
+* **Stage:** `.github/workflows/ci.yml` (`docker` job — `Trivy Scan Backend Image`)
+* **Symptom:**
+  Even though no backend packages had been changed since the previous green build, Trivy suddenly failed the backend image scan with:
+  ```text
+  Library:           cross-spawn (package.json)
+  Vulnerability:     CVE-2026-137199
+  Severity:          CRITICAL
+  Installed Version: 7.0.6 (Fixed: 7.1.0, 6.0.7)
+  Title:             cross-spawn: Command injection on Windows when spawning batch files
+  ```
+* **Root Cause & DevSecOps Triage:**
+  1. Trivy downloads a fresh vulnerability database on every CI run, so newly disclosed CVEs can fail previously passing Docker images overnight.
+  2. Checking `backend/package-lock.json` confirmed `cross-spawn@7.0.6` is marked `"dev": true`—meaning `npm ci --omit=dev` never installed it into `/app/node_modules`.
+  3. The flagged `cross-spawn@7.0.6` lives inside Node.js 22 Alpine's built-in global **`npm` CLI** (`/usr/local/lib/node_modules/npm` — Bucket 3), and the vulnerability is **Windows-only** (spawning `.bat` batch files), whereas our container runs **Alpine Linux**.
+* **Fix:**
+  Documented the non-applicable risk justification and added `CVE-2026-137199` to [`.trivyignore`](../../.trivyignore) so Trivy excludes it cleanly while keeping `CRITICAL` blocking active for all real runtime vulnerabilities.
