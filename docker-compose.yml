@@ -1,11 +1,29 @@
+# Name: Docker Compose Orchestration
+# Description: Multi-container 3-tier setup (Frontend, Backend, Database) with isolated networks and persistent storage
+
+# Project Name: Locks the prefix ('opsticket') for images, containers, networks, and volumes
+name: opsticket
+
+# Services: Defines the 3 application containers (database, backend, frontend)
 services:
+  # Tier 1: Database Service (PostgreSQL 16)
   database:
+    # Official lightweight PostgreSQL 16 Alpine image from Docker Hub
     image: postgres:16-alpine
-    restart: unless-stopped
+    # Persist PostgreSQL data directory onto the host 'postgres_data' volume
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    # Initial database credentials injected from .env (with safe fallbacks for user/db)
     environment:
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD}
       POSTGRES_DB: ${DB_NAME:-opsticket}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: ${DB_USER:-postgres}
+    # Isolated to backend-net so frontend can never reach the database directly
+    networks:
+      - backend-net
+    # Automatically restart on crash or host reboot
+    restart: unless-stopped
+    # Verify PostgreSQL is ready to accept SQL connections before starting backend
     healthcheck:
       test:
         [
@@ -15,32 +33,80 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+      start_period: 10s
+    # Prevent processes inside the container from escalating privileges
+    security_opt:
+      - no-new-privileges:true
 
+  # Tier 2: Backend API Service (Node.js / Express)
   backend:
-    build: ./backend
-    restart: unless-stopped
-    environment:
-      PORT: 3000
-      DB_HOST: database
-      DB_PORT: 5432
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD}
-      DB_NAME: ${DB_NAME:-opsticket}
-      JWT_SECRET: ${JWT_SECRET}
-      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+    # Build image locally using ./backend/Dockerfile
+    build:
+      context: ./backend
+    # Wait until PostgreSQL passes its pg_isready healthcheck before starting backend
     depends_on:
       database:
         condition: service_healthy
-
-  frontend:
-    build: ./frontend
+    # Runtime configuration & secrets injected from .env (DB_HOST uses Docker internal DNS)
+    environment:
+      DB_HOST: database
+      DB_NAME: ${DB_NAME:-opsticket}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_PORT: 5432
+      DB_USER: ${DB_USER:-postgres}
+      FRONTEND_URL: ${FRONTEND_URL:-http://localhost}
+      JWT_SECRET: ${JWT_SECRET}
+      PORT: ${PORT:-3000}
+    # Bridges both networks: talks to frontend on frontend-net and database on backend-net
+    networks:
+      - backend-net
+      - frontend-net
+    # Automatically restart on crash or host reboot
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:80:8080"
-    depends_on:
-      - backend
+    # Verify Express API and DB connection (/health) are live before starting frontend (uses 127.0.0.1 IPv4)
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "wget --no-verbose --tries=1 --spider http://127.0.0.1:${PORT:-3000}/health || exit 1",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    # Prevent processes inside the container from escalating privileges
+    security_opt:
+      - no-new-privileges:true
 
+  # Tier 3: Frontend Web Service (React SPA + Unprivileged Nginx Reverse Proxy)
+  frontend:
+    # Build multi-stage image locally using ./frontend/Dockerfile
+    build:
+      context: ./frontend
+    # Wait until Backend API migrations finish and /health returns 200 OK
+    depends_on:
+      backend:
+        condition: service_healthy
+    # Single Entry Point: Bind host port 80 (locked to localhost 127.0.0.1) to container port 8080
+    ports:
+      - '127.0.0.1:${FRONTEND_PORT:-80}:8080'
+    # Connected only to frontend-net (cannot reach database directly)
+    networks:
+      - frontend-net
+    # Automatically restart on crash or host reboot
+    restart: unless-stopped
+    # Prevent processes inside the container from escalating privileges
+    security_opt:
+      - no-new-privileges:true
+
+# Networks: Two isolated virtual bridge networks (mirrors Public vs. Private Subnets in AWS VPC)
+networks:
+  backend-net:
+    driver: bridge
+  frontend-net:
+    driver: bridge
+
+# Volumes: Persistent host storage so PostgreSQL data survives container restarts/deletions
 volumes:
   postgres_data:
+

@@ -37,6 +37,8 @@ Thumbs.db
 .tmp/
 tmp/
 temp/
+backups/
+docs/agy-session-resume.md
 
 # Terraform
 **/.terraform/
