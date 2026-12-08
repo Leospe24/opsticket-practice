@@ -161,6 +161,9 @@ jobs:
       - name: Lint Frontend Dockerfile
         run: docker run --rm -i hadolint/hadolint < ./frontend/Dockerfile
 
+      - name: Validate Docker Compose
+        run: docker compose config -q
+
       - name: Build Backend Docker Image
         run: docker build -t opsticket-backend:ci ./backend
 
@@ -222,6 +225,22 @@ jobs:
             --severity CRITICAL \
             --exit-code 1 \
             /terraform
+
+  # Job 5: Secret Scanning (Gitleaks) & Bash Script Linting (ShellCheck)
+  security:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Secret Scan (Gitleaks)
+        run: docker run --rm -v $(pwd):/repo zricethezav/gitleaks:latest detect --source="/repo" -v
+
+      - name: Lint Bash Scripts (ShellCheck)
+        run: docker run --rm -v $(pwd):/mnt koalaman/shellcheck:stable scripts/*.sh
 ```
 
 ---
@@ -259,6 +278,16 @@ jobs:
 * **`trivy config` vs. `trivy image`:**
   * `trivy image` scans built Docker containers for OS/library CVEs.
   * `trivy config` scans `.tf` source files for cloud misconfigurations (e.g., unencrypted resources or overly permissive IAM policies).
+
+---
+
+### Job 5 — `security` (Gitleaks + ShellCheck) & Workflow `concurrency:`
+* **`concurrency:` (`cancel-in-progress: true`):** Automatically cancels an outdated CI run on the same PR/branch when you push a newer commit—saving runner minutes and preventing stale checks.
+* **`Validate Docker Compose` (`docker compose config -q`):** Quietly verifies `docker-compose.yml` syntax (`exit 0` if valid, `exit 1` if broken) without spamming YAML output.
+* **Why `fetch-depth: 0` on `actions/checkout@v4` for Gitleaks:** By default, GitHub Actions only checks out the latest 1 commit (`fetch-depth: 1`). Setting `fetch-depth: 0` pulls full Git history so **Gitleaks** catches leaked secrets even if someone tried to hide them in an earlier commit. *(Note: Gitleaks automatically allowlists AWS's public doc example key `AKIAIOSFODNN7EXAMPLE`, while immediately catching any non-`EXAMPLE` 20-character `AKIA...` key!)*
+* **ShellCheck (`koalaman/shellcheck:stable scripts/*.sh`):** The "Hadolint for Bash"—catches unused variables (`SC2034`), unquoted word-splitting traps (`SC2086`), and variable typos (`SC2153`) before Bash scripts merge into `main`.
+* **Why All 5 Jobs Run on Every PR (Path Filtering vs. Branch Protection Deadlock):**
+  * While huge monorepos use `paths:` or `dorny/paths-filter` to skip unchanged folders, skipping jobs that are marked **Required** in GitHub Branch Protection causes a permanent `Expected — Waiting for status to be reported` deadlock (and skips fresh daily Trivy CVE scans!). When all 5 parallel jobs finish in ~90 seconds, running all 5 is simpler and safer.
 
 ---
 
