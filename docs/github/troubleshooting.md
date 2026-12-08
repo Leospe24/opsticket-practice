@@ -196,3 +196,25 @@ This document records every issue, error, and configuration fix encountered duri
   3. The flagged `cross-spawn@7.0.6` lives inside Node.js 22 Alpine's built-in global **`npm` CLI** (`/usr/local/lib/node_modules/npm` — Bucket 3), and the vulnerability is **Windows-only** (spawning `.bat` batch files), whereas our container runs **Alpine Linux**.
 * **Fix:**
   Documented the non-applicable risk justification and added `CVE-2026-137199` to [`.trivyignore`](../../.trivyignore) so Trivy excludes it cleanly while keeping `CRITICAL` blocking active for all real runtime vulnerabilities.
+
+---
+
+## Issue #11 — Gitleaks CI Gate Fails on a Documentation Example Key & Still Flags Old Commit Locally Before Force-Push
+* **Stage:** `.github/workflows/ci.yml` (`security` job — `Secret Scan (Gitleaks)`)
+* **Symptom:**
+  1. Adding a literal 20-character non-`EXAMPLE` dummy `AKIA...` key string inside `docs/github/01-ci-pipeline.md` caused the new Gitleaks CI job to block the PR with:
+     ```text
+     WRN leaks found: 1
+     RuleID: aws-access-token
+     File:   docs/github/01-ci-pipeline.md
+     ```
+  2. Even after removing the string and running `git commit --amend --no-edit`, running Gitleaks locally *before* pushing still reported the old commit hash (`3d3e280...`).
+* **Root Cause:**
+  1. Gitleaks allowlists AWS's official doc example ending in `EXAMPLE`, but flags any other 20-character `AKIA...` string matching an AWS Access Key ID pattern—even inside Markdown docs!
+  2. Because our Gitleaks job uses `fetch-depth: 0`, creating a normal 2nd commit on top does **not** remove the leak from Git history—the earlier commit still contains it.
+  3. Locally, `gitleaks detect` scans all Git refs, including the remote-tracking ref (`origin/feature/...`), which still pointed to the old commit `3d3e280...` until `git push --force-with-lease` updated it!
+* **Fix:**
+  1. Removed the literal 20-character key string from `docs/github/01-ci-pipeline.md`.
+  2. Replaced the bad commit on the unmerged PR branch with `git commit --amend --no-edit` (generating clean commit `ea6f15c`).
+  3. Safely updated the remote PR branch with `git push --force-with-lease` (never used on `main`, standard on an unmerged feature branch to scrub leaked strings from commit history).
+  4. Verified both local Gitleaks (`no leaks found`) and all 5 GitHub Actions CI jobs turned **Green** ✅!
