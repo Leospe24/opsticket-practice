@@ -79,7 +79,7 @@ Every 1-hour focused session follows the same 4-stage loop:
 - [x] **Core v1 Build:** Dockerfiles, `docker-compose.yml`, `ci.yml`, `terraform/` (VPC/SG/IAM/ECR/EC2), `terraform-bootstrap/` (S3 + OIDC), `deploy.yml`
 - [x] **Isolated `Dockerfile` Lab & Break-Fix:** Completed (`01-dockerfile-isolated-lab.md`, `troubleshooting.md`, all 7 experiments in `docker-break-fix.md`, `127.0.0.1` IPv4 healthcheck fix)
 - [x] **Session 1 Completed:** `docker compose` live 3-tier verification, dual-network isolation proof (`nc -zv`), Bash `backup-db.sh` & `restore-db.sh` live DR drill, and `502 Bad Gateway` / Postgres volume password Break & Fix drill
-- [ ] **Commit Session 1 PR:** Push `feature/docker-hardening-and-dr-scripts` PR to `main` and verify CI passes ✅
+- [x] **Commit Session 1 PR:** Push `feature/docker-hardening-and-dr-scripts` PR to `main` and verify CI passes ✅
 - [ ] **Next Ticket — Session 4:** Python `scripts/smoke_test.py` wired into `.github/workflows/deploy.yml`
 - [ ] **Next Ticket — Session 3:** Python `boto3` `scripts/aws_audit.py` + Terraform `variables.tf` & reusable VPC module
 - [ ] **Next Ticket — Session 5:** Prometheus + Grafana + Python `traffic_generator.py`
