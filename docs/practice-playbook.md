@@ -60,9 +60,13 @@ Every 1-hour focused session follows the same 4-stage loop:
 * **Troubleshooting:** OIDC trust policy failures, failed post-deploy health checks, EC2 `user_data` boot debugging.
 
 ### Session 5 — Observability & Server Ops (+ Linux & Python)
-* **CLI Warm-Up:** Core Linux diagnostics (`ss`, `df -h`, `top`/`free -h`, `curl -i`, `docker stats`).
-* **Upgrades / Automation:** Prometheus `/metrics` + Grafana dashboard on `OpsTicket`, Python **`scripts/traffic_generator.py`** to light up live graphs, Linux log/disk cleanup drills.
-* **Troubleshooting:** Simulate high traffic / `429` rate limits / DB downtime and trace root causes through metrics and logs.
+* **CLI Warm-Up:** Core Linux diagnostics (`ss -tulpn`, `df -h`, `free -h`, `curl -w`, `docker stats`).
+* **Upgrades / Automation:**
+  * **App Instrumentation (`prom-client`):** What metrics to expose (RED method: **Rate, Errors, Duration** + CPU/RAM) via `/metrics` in `backend/src/app.js`.
+  * **Containerized Monitoring Stack:** Run **Prometheus + Grafana** as containers via `docker-compose.monitoring.yml` override + **Slack Alerting** webhook integration.
+  * **Cloud Monitoring (AWS):** **CloudWatch Alarms + SNS email notifications** in Terraform (`terraform/monitoring.tf`).
+  * **Synthetic Load:** Python **`scripts/traffic_generator.py`** to light up live Grafana graphs and test alerting thresholds.
+* **Troubleshooting:** Simulate high traffic / `429` rate limits / DB downtime (`docker compose stop database`) and trace root causes through metrics, alerts, and logs (continuous observability loop).
 
 ---
 
@@ -86,7 +90,8 @@ Every 1-hour focused session follows the same 4-stage loop:
 - [x] **Commit Session 1 PR:** Push `feature/docker-hardening-and-dr-scripts` PR to `main` and verify CI passes ✅
 - [x] **Session 2 Completed:** Upgraded `ci.yml` with `concurrency:`, `docker compose config -q`, and Job #5 (`security`: Gitleaks + ShellCheck); verified live Gitleaks (`aws-access-token`) & ShellCheck (`SC2034`/`SC2086`/`SC2153`) detection drills
 - [x] **Session 3 (Part 1) Completed:** Retired old `977308214565` bootstrap (purged versioned S3 via `aws s3api`), upgraded `terraform-bootstrap/` & `terraform/` to 100% portable multi-account/region IaC (`default_tags`, `data.aws_region`, `data.aws_availability_zones`, `outputs.tf`) on `builder-lab` (`676320381319` / `eu-north-1`), and built Python `boto3` `scripts/aws_audit.py`
-- [ ] **Next Ticket — Session 4:** Wire `scripts/smoke_test.py` (Python `/api/health` verifier) + dynamic `AWS_REGION` into `.github/workflows/deploy.yml`, test live `apply` -> `aws_audit.py` -> `destroy` on `builder-lab`
+- [x] **Session 4 Completed:** Built zero-dependency Python `scripts/smoke_test.py` (retry loop, latency timer, JSON `/api/health` verifier) and wired dynamic `vars.AWS_REGION`, post-apply `smoke_test.py`, and post-destroy `aws_audit.py` into `.github/workflows/deploy.yml`
+- [ ] **Next Ticket — Session 5:** Observability (Prometheus + Grafana containers via `docker-compose.monitoring.yml`, `prom-client` RED `/metrics`, Slack alerting, CloudWatch + SNS in Terraform, and Python `scripts/traffic_generator.py`)
 - [ ] **Next Ticket — Session 3 (Part 2):** Terraform Modules, Dev/Staging/Prod `.tfvars`, Drift Detection Break & Fix, and **Docker $\rightarrow$ Amazon RDS Migration Lab** on `builder-lab`
 - [ ] **Next Ticket — Session 5:** Prometheus + Grafana + Python `traffic_generator.py`
 - [ ] **Month 2:** Fullstack Portfolio (`client`/`server`/`MongoDB`) DevOps Pipeline

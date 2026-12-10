@@ -146,7 +146,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: us-east-1
+          aws-region: ${{ vars.AWS_REGION || 'eu-north-1' }}
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -191,20 +191,37 @@ jobs:
         working-directory: ./terraform
         run: |
           terraform apply -auto-approve
+          WEBSITE_URL=$(terraform output -raw website_url)
+          python3 ../scripts/smoke_test.py "$WEBSITE_URL"
           echo "### 🚀 OpsTicket Live Deployment" >> $GITHUB_STEP_SUMMARY
-          echo "🌐 **Live Website URL:** $(terraform output -raw website_url)" >> $GITHUB_STEP_SUMMARY
+          echo "🌐 **Live Website URL:** $WEBSITE_URL" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Smoke Test:** Passed (/api/health UP + DB CONNECTED)" >> $GITHUB_STEP_SUMMARY
 
       # CHOICE 3: Runs when you select "destroy"
       - name: Terraform Destroy Infrastructure
         if: inputs.action == 'destroy'
         working-directory: ./terraform
         run: terraform destroy -auto-approve
+
+      - name: Verify Clean Teardown (AWS Audit)
+        if: inputs.action == 'destroy'
+        run: |
+          pip install --quiet boto3
+          python3 scripts/aws_audit.py
 ```
 
 ### Key Workflow Details:
-* **Why you only click `apply` ONCE:** All 4 steps under `CHOICE 2` share `if: inputs.action == 'apply'`, so a single click executes Phase 1 (`-target` ECR) $\rightarrow$ Phase 2 (`docker build & push`) $\rightarrow$ Phase 3 (`terraform apply`) sequentially in one run.
+* **Why you only click `apply` ONCE:** All 4 steps under `CHOICE 2` share `if: inputs.action == 'apply'`, so a single click executes Phase 1 (`-target` ECR) $\rightarrow$ Phase 2 (`docker build & push`) $\rightarrow$ Phase 3 (`terraform apply` + `smoke_test.py`) sequentially in one run.
 * **What happens if you click `apply` a 2nd time without destroying first? (Idempotency):**
   * In Phase 1, Terraform checks `terraform.tfstate` in S3, sees both ECR repositories already exist, says `0 added, 0 changed, 0 destroyed` in 2 seconds, and moves straight to Phase 2 without wiping your ECR repos!
 * **`terraform_wrapper: false` + `$GITHUB_STEP_SUMMARY`:**
   * Setting `terraform_wrapper: false` on `setup-terraform@v3` ensures `$(terraform output -raw website_url)` returns a clean URL string.
   * Writing to `$GITHUB_STEP_SUMMARY` renders a clickable **🌐 Live Website URL** card directly on the GitHub Actions run summary page!
+* **GitHub Repository Variables vs. Secrets (`vars.AWS_REGION` vs. `secrets.AWS_ROLE_ARN`):**
+  * Non-sensitive environment settings like `AWS_REGION` (`eu-north-1`) live under **Variables** (`${{ vars.AWS_REGION || 'eu-north-1' }}`) right next to `AWS_ROLE_ARN` under **Secrets**—so switching AWS accounts/regions never requires editing `deploy.yml`!
+* **Automated Post-Deploy Smoke Test (`scripts/smoke_test.py`):**
+  * Built using **100% Python Standard Library** (`urllib.request`, `json`, `time`, `sys` — zero `pip install` needed!).
+  * Polls `http://<EC2_IP>/api/health` up to `18` times (`10s` apart = 3 min window while EC2 `user_data` installs Docker and pulls images from ECR) until `HTTP 200` + `status == "UP"` + `database == "CONNECTED"` responds, printing exact latency in `ms`.
+  * Ensures that the moment the workflow turns Green ✅, clicking the link in `$GITHUB_STEP_SUMMARY` opens a 100% live application!
+* **Independent Post-Destroy Audit (`scripts/aws_audit.py`):**
+  * Runs right after `terraform destroy -auto-approve` using GitHub's OIDC session (`boto3`) to independently verify against AWS APIs that `0` billable EC2, EBS, or ECR resources were left behind (catching untracked "zombie" resources outside `terraform.tfstate`!).
