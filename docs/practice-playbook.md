@@ -47,7 +47,11 @@ Every 1-hour focused session follows the same 4-stage loop:
 
 ### Session 3 — Terraform & AWS Cloud (+ Python `boto3`)
 * **CLI Warm-Up:** `aws sts get-caller-identity`, `terraform fmt -check`, `terraform validate`, `terraform plan`.
-* **Upgrades / Automation:** Refactor `terraform/` with `variables.tf`, `outputs.tf`, and 1 reusable VPC module; add `$0` CloudWatch alarm; write Python **`scripts/aws_audit.py`** (`boto3`) to detect any leftover billable AWS resources; **Cloud DB Migration Lab** (restore a local `pg_dump` `.sql.gz` backup straight into a live **Amazon RDS** PostgreSQL instance on `builder-lab`!) & **Staging Environment** replication.
+* **Upgrades / Automation:**
+  * Refactor `terraform/` with `variables.tf`, `outputs.tf`, **reusable Terraform Modules**, and **Dev / Staging / Prod environments** (`.tfvars` / workspaces).
+  * Write Python **`scripts/aws_audit.py`** (`boto3`) to detect any leftover billable AWS resources.
+  * **Cloud Architecture Labs (on `builder-lab` $100 credit):** **Docker $\rightarrow$ Amazon RDS Migration Lab**, **Terraform Drift Detection & Remediation Break-Fix** (change a resource manually in AWS Console $\rightarrow$ catch & fix via `terraform plan/apply`), and **Blue/Green Deployment** architecture concepts.
+* **Month 2 Architectural Contrast (Fullstack Portfolio Repo):** Static frontend on **S3 + CloudFront + Route 53 / Cloudflare**, API backend + **Redis caching** — giving two completely different real-world AWS architectures to compare in interviews!
 * **Troubleshooting:** State locks, drift detection, IAM/Security Group blocks, ECR empty-repo ordering.
 
 ### Session 4 — CD & Cloud Deployments (+ Python)
@@ -81,8 +85,9 @@ Every 1-hour focused session follows the same 4-stage loop:
 - [x] **Session 1 Completed:** `docker compose` live 3-tier verification, dual-network isolation proof (`nc -zv`), Bash `backup-db.sh` & `restore-db.sh` live DR drill, and `502 Bad Gateway` / Postgres volume password Break & Fix drill
 - [x] **Commit Session 1 PR:** Push `feature/docker-hardening-and-dr-scripts` PR to `main` and verify CI passes ✅
 - [x] **Session 2 Completed:** Upgraded `ci.yml` with `concurrency:`, `docker compose config -q`, and Job #5 (`security`: Gitleaks + ShellCheck); verified live Gitleaks (`aws-access-token`) & ShellCheck (`SC2034`/`SC2086`/`SC2153`) detection drills
-- [ ] **Next Ticket — Session 4:** Python `scripts/smoke_test.py` wired into `.github/workflows/deploy.yml`
-- [ ] **Next Ticket — Session 3:** Python `boto3` `scripts/aws_audit.py` + Terraform `variables.tf` & reusable VPC module
+- [x] **Session 3 (Part 1) Completed:** Retired old `977308214565` bootstrap (purged versioned S3 via `aws s3api`), upgraded `terraform-bootstrap/` & `terraform/` to 100% portable multi-account/region IaC (`default_tags`, `data.aws_region`, `data.aws_availability_zones`, `outputs.tf`) on `builder-lab` (`676320381319` / `eu-north-1`), and built Python `boto3` `scripts/aws_audit.py`
+- [ ] **Next Ticket — Session 4:** Wire `scripts/smoke_test.py` (Python `/api/health` verifier) + dynamic `AWS_REGION` into `.github/workflows/deploy.yml`, test live `apply` -> `aws_audit.py` -> `destroy` on `builder-lab`
+- [ ] **Next Ticket — Session 3 (Part 2):** Terraform Modules, Dev/Staging/Prod `.tfvars`, Drift Detection Break & Fix, and **Docker $\rightarrow$ Amazon RDS Migration Lab** on `builder-lab`
 - [ ] **Next Ticket — Session 5:** Prometheus + Grafana + Python `traffic_generator.py`
 - [ ] **Month 2:** Fullstack Portfolio (`client`/`server`/`MongoDB`) DevOps Pipeline
 - [ ] **Month 3:** Local Kubernetes on `OpsTicket` + Master `README.md` + Mock Interviews

@@ -26,7 +26,7 @@ resource "aws_instance" "web" {
                 docker network create opsticket-net
 
                 # Log in to private ECR using EC2 IAM Role badge
-                aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${aws_ecr_repository.frontend.repository_url}
+                aws ecr get-login-password --region ${data.aws_region.current.region} | docker login --username AWS --password-stdin ${aws_ecr_repository.frontend.repository_url}
 
                 # 1. Start Database container (PostgreSQL)
                 docker run -d --name database --network opsticket-net --restart unless-stopped \
@@ -59,8 +59,4 @@ resource "aws_instance" "web" {
   tags = {
     Name = "opsticket-web-server"
   }
-}
-
-output "website_url" {
-  value = "http://${aws_instance.web.public_ip}"
 }

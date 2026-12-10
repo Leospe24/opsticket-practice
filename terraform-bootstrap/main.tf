@@ -10,16 +10,20 @@ terraform {
   }
 }
 
-provider "aws" {
-  region = "us-east-1"
-}
+# Automatically uses the region from your active AWS_PROFILE / AWS_DEFAULT_REGION
+provider "aws" {}
 
-# S3 bucket
+# Query the active AWS account ID and region dynamically
+data "aws_caller_identity" "current" {}
+data "aws_region" "current" {}
+
+# S3 Bucket for Terraform Remote State (unique per AWS Account ID)
 resource "aws_s3_bucket" "terraform_state" {
-  bucket = "opsticket-tf-state-patrick-lab"
+  bucket        = "opsticket-tf-state-${data.aws_caller_identity.current.account_id}"
+  force_destroy = false
 }
 
-# Enable Versioning
+# Enable Versioning (allow state rollback if state is ever corrupted)
 resource "aws_s3_bucket_versioning" "terraform_state" {
   bucket = aws_s3_bucket.terraform_state.id
 
@@ -28,23 +32,32 @@ resource "aws_s3_bucket_versioning" "terraform_state" {
   }
 }
 
-# DynamoDB State Locking
-resource "aws_dynamodb_table" "terraform_locks" {
-  name         = "opsticket-tf-locks"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "LockID"
+# Server-side Encryption (explicit AES256 at rest)
+resource "aws_s3_bucket_server_side_encryption_configuration" "terraform_state" {
+  bucket = aws_s3_bucket.terraform_state.id
 
-  attribute {
-    name = "LockID"
-    type = "S"
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
   }
 }
 
-# Outputs
+# Block All Public Access (explicit drift protection)
+resource "aws_s3_bucket_public_access_block" "terraform_state" {
+  bucket = aws_s3_bucket.terraform_state.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# Outputs needed for terraform/provider.tf and GitHub Actions Secrets
 output "s3_bucket_name" {
   value = aws_s3_bucket.terraform_state.id
 }
 
-output "dynamodb_table_name" {
-  value = aws_dynamodb_table.terraform_locks.name
+output "aws_region" {
+  value = data.aws_region.current.region
 }
