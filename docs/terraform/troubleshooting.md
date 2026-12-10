@@ -161,3 +161,70 @@ This document records issues, warnings, and architectural discoveries encountere
   1. Set a **$5 AWS Billing Alert** in CloudWatch/Billing.
   2. All VPC, Subnet, Internet Gateway, Route Table, Security Group, and IAM resources cost **$0.00**.
   3. EC2 `t3.micro` instances are billed per-second (~$0.01/hour = ~$0.0016 for a 6-minute test) and are immediately terminated after verification using `terraform destroy -auto-approve`.
+
+---
+
+## Issue #10 — `terraform init -backend=false` Fails With `403 Forbidden` on Cached S3 Backend After Switching AWS Accounts
+* **Stage:** Running `terraform init -backend=false` inside `./terraform` after exporting a new AWS profile (`builder-lab` / `676320381319`)
+* **Symptom:**
+  ```text
+  Error: Error refreshing state: Unable to access object "opsticket/terraform.tfstate" in S3 bucket "opsticket-tf-state-patrick-lab":
+  operation error S3: HeadObject, StatusCode: 403, api error Forbidden
+  ```
+* **Root Cause:**
+  1. Earlier local runs had already initialized `./terraform`, leaving a cached `.terraform/terraform.tfstate` file pointing to the old account's (`977308214565`) S3 bucket (`opsticket-tf-state-patrick-lab`).
+  2. When switching to a different AWS account (`676320381319`), Account B does not have permission to access Account A's S3 state bucket.
+* **Fix:**
+  After provisioning the new account's S3 state bucket (`opsticket-tf-state-676320381319` in `eu-north-1`) and updating `backend "s3"` in `terraform/provider.tf`, ran **`terraform init -reconfigure`** so Terraform cleanly switched to the new remote backend without trying to read the old account's bucket.
+
+---
+
+## Issue #11 — `terraform destroy` Fails on S3 State Bucket With `409 BucketNotEmpty: You must delete all versions in the bucket`
+* **Stage:** Retiring the old account's (`977308214565`) `terraform-bootstrap/` resources before migrating to `builder-lab` (`676320381319`)
+* **Symptom:**
+  5 of 6 resources (DynamoDB, OIDC Provider, IAM Role, Policy Attachment, S3 Versioning) destroyed cleanly, but deleting `aws_s3_bucket.terraform_state` failed:
+  ```text
+  Error: deleting S3 Bucket (opsticket-tf-state-patrick-lab): StatusCode: 409,
+  api error BucketNotEmpty: The bucket you tried to delete is not empty. You must delete all versions in the bucket.
+  ```
+* **Root Cause:**
+  1. `force_destroy = false` (S3's default) protects state buckets from accidental deletion when objects exist.
+  2. Because S3 **Versioning** was enabled, historical versions and delete markers of `opsticket/terraform.tfstate` remained inside the bucket (and plain `aws s3 rm --recursive` only adds delete markers rather than purging version IDs).
+* **Fix (Pure AWS CLI + Bash Loop):**
+  Purged all hidden `Versions` and `DeleteMarkers` via `aws s3api`, then finished `terraform destroy`:
+  ```bash
+  aws s3api list-object-versions --bucket opsticket-tf-state-patrick-lab \
+    --query 'Versions[].[Key,VersionId]' --output text \
+  | while read -r key version_id; do
+      if [[ -n "$key" && "$key" != "None" ]]; then
+        aws s3api delete-object --bucket opsticket-tf-state-patrick-lab --key "$key" --version-id "$version_id"
+      fi
+    done
+
+  aws s3api list-object-versions --bucket opsticket-tf-state-patrick-lab \
+    --query 'DeleteMarkers[].[Key,VersionId]' --output text \
+  | while read -r key version_id; do
+      if [[ -n "$key" && "$key" != "None" ]]; then
+        aws s3api delete-object --bucket opsticket-tf-state-patrick-lab --key "$key" --version-id "$version_id"
+      fi
+    done
+
+  terraform destroy -auto-approve
+  ```
+
+---
+
+## Issue #12 — `boto3` Fails on `aws login` Profile With `Missing Dependency: pip install "botocore[crt]"`
+* **Stage:** Running `python3 scripts/aws_audit.py` against `AWS_PROFILE=builder-lab` (authenticated via AWS CLI v2.34's `aws login`)
+* **Symptom:**
+  ```text
+  ❌ AWS API Error: Missing Dependency: Using the login credential provider requires an additional dependency. You will need to pip install "botocore[crt]" before proceeding.
+  ```
+* **Root Cause:**
+  AWS's modern browser-based `aws login` credential provider relies on Amazon's C cryptographic runtime (`awscrt`), which is an optional extra dependency not included in a bare `pip install boto3`.
+* **Fix:**
+  Installed the extra inside the project's virtual environment (`.venv`):
+  ```bash
+  pip install "botocore[crt]"
+  ```
+  Re-running `python3 scripts/aws_audit.py` immediately authenticated against Account `676320381319` (`eu-north-1`) and exited cleanly with `Exit code: 0`.

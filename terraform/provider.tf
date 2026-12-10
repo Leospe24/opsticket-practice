@@ -3,9 +3,9 @@ terraform {
 
   # S3 backend terraform state
   backend "s3" {
-    bucket       = "opsticket-tf-state-patrick-lab"
+    bucket       = "opsticket-tf-state-676320381319"
     key          = "opsticket/terraform.tfstate"
-    region       = "us-east-1"
+    region       = "eu-north-1"
     use_lockfile = true
     encrypt      = true
   }
@@ -18,6 +18,18 @@ terraform {
   }
 }
 
+# Dynamic AWS lookups (auto-detect region & AZs from active AWS_PROFILE / AWS_REGION)
+data "aws_region" "current" {}
+
+data "aws_availability_zones" "available" {
+  state = "available"
+}
+
 provider "aws" {
-  region = "us-east-1"
+  default_tags {
+    tags = {
+      Project   = "opsticket"
+      ManagedBy = "Terraform"
+    }
+  }
 }

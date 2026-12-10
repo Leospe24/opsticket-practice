@@ -39,6 +39,7 @@ tmp/
 temp/
 backups/
 docs/agy-session-resume.md
+docs/ai-handoff.md
 
 # Terraform
 **/.terraform/
@@ -54,3 +55,7 @@ override.tf.json
 *_override.tf.json
 .terraformrc
 terraform.rc
+
+# Python
+.venv/
+__pycache__/
