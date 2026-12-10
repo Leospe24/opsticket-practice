@@ -31,7 +31,7 @@ jobs:
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: eu-north-1
+          aws-region: ${{ vars.AWS_REGION || 'eu-north-1' }}
 
       - name: Setup Terraform
         uses: hashicorp/setup-terraform@v3
@@ -76,11 +76,20 @@ jobs:
         working-directory: ./terraform
         run: |
           terraform apply -auto-approve
+          WEBSITE_URL=$(terraform output -raw website_url)
+          python3 ../scripts/smoke_test.py "$WEBSITE_URL"
           echo "### 🚀 OpsTicket Live Deployment" >> $GITHUB_STEP_SUMMARY
           echo "🌐 **Live Website URL:** $(terraform output -raw website_url)" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Smoke Test:** Passed (/api/health UP + DB CONNECTED)" >> $GITHUB_STEP_SUMMARY
 
       # CHOICE 3: Runs when you select "destroy"
       - name: Terraform Destroy Infrastructure
         if: inputs.action == 'destroy'
         working-directory: ./terraform
         run: terraform destroy -auto-approve
+
+      - name: Verify Clean Teardown (AWS audit)
+        if: inputs.action == 'destroy'
+        run: |
+          pip install --quiet boto3
+          python3 scripts/aws_audit.py
