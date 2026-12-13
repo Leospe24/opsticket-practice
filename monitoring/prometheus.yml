@@ -1,0 +1,8 @@
+global:
+  scrape_interval: 5s # Pull fresh metrics every 5 seconds for fast lab feedback
+
+scrape_configs:
+  - job_name: "opsticket-backend"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["backend:3000"]

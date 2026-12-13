@@ -17,7 +17,8 @@ Rather than focusing only on building an app once, this repository focuses on **
 | **DevSecOps CI (`ci.yml`)** | 5 parallel jobs with `concurrency` cancellation: Frontend & Backend unit tests (with Postgres 16 service), Hadolint, `docker compose config -q`, Trivy (Docker image CVEs & Terraform IaC), Gitleaks (`fetch-depth: 0` full-history secret scan), and ShellCheck. |
 | **Portable AWS IaC (`terraform/`)** | Multi-account/region Terraform using explicit 4-block S3 remote state (`use_lockfile = true`), GitHub OIDC (`terraform-bootstrap/`), dynamic `data` region & AZ lookups, `default_tags`, VPC, Security Groups, IAM Instance Profile, ECR, and EC2 host. |
 | **Automated CD & Verification (`deploy.yml`)** | Passwordless AWS OIDC (`terraform plan` on push to `main`; manual `plan` / `apply` / `destroy`), dynamic `AWS_REGION` repository variable, zero-dependency Python post-deploy smoke test ([`scripts/smoke_test.py`](scripts/smoke_test.py)), clickable `$GITHUB_STEP_SUMMARY` live URL, and post-destroy Python `boto3` cost audit ([`scripts/aws_audit.py`](scripts/aws_audit.py)). |
-| **Next Up (In Progress)** | Observability (Prometheus, Grafana, CloudWatch + SNS alerts), Terraform Modules, and Amazon RDS migration lab. |
+| **Observability & Alerting** | Express RED `/metrics` (`@prometheus-io/client`), containerized Prometheus + Grafana override ([`docker-compose.monitoring.yml`](docker-compose.monitoring.yml)), Python synthetic traffic generator ([`scripts/traffic_generator.py`](scripts/traffic_generator.py)), and AWS CloudWatch Alarms + SNS ([`terraform/monitoring.tf`](terraform/monitoring.tf)). |
+| **Next Up (In Progress)** | Grafana Provisioning as Code + Slack alerts, Terraform Modules, Drift Detection drills, and Amazon RDS migration lab. |
 
 ---
 
@@ -51,3 +52,5 @@ Every stage is documented alongside real errors encountered and resolved chronol
   * [Bootstrap, Remote State, ECR & IAM](docs/terraform/01-bootstrap-and-ecr.md) | [Custom VPC, Security & EC2](docs/terraform/02-vpc-security-and-ec2.md)
   * [Portable Multi-Account IaC & `boto3` Audit](docs/terraform/03-portable-iac-and-boto3-audit.md)
   * [Terraform & AWS Troubleshooting Log](docs/terraform/troubleshooting.md)
+* **Observability & Monitoring:**
+  * [RED Metrics, Prometheus/Grafana & CloudWatch Alerting](docs/monitoring/01-observability-and-alerting.md)
