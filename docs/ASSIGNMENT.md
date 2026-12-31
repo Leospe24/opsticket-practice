@@ -10,10 +10,10 @@
 
 Run links:
 
-- CI (green): `<paste ci.yml run URL>`
-- CD plan (shows staging environment): `<paste deploy.yml plan run URL>`
-- CD apply (staging): `<paste deploy.yml apply run URL, if available>`
-- CD destroy (clean teardown): `<paste deploy.yml destroy run URL, if available>`
+- CI (green — all 5 jobs): https://github.com/Leospe24/opsticket-practice/actions/runs/52984481366
+- CD plan (shows `environment: staging`): https://github.com/Leospe24/opsticket-practice/actions/runs/52990297984/job/164070902992
+- CD apply (staging, smoke test passed): https://github.com/Leospe24/opsticket-practice/actions/runs/52990513666/job/164071650129
+- CD destroy (clean teardown): https://github.com/Leospe24/opsticket-practice/actions/runs/52991201191/job/164073960992
 
 Live environment note: the AWS staging stack is intentionally torn down between
 sessions to control cost. It can be redeployed on demand via
